@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dorp Verdediging</title>
+    <!-- Laad Tailwind CSS voor de styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Aangepaste lettertype (Inter) van Tailwind */
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+
+        /* Voorkom dat de emoji's geselecteerd kunnen worden */
+        .gem {
+            user-select: none;
+            aspect-ratio: 1 / 1; /* Maak de cellen vierkant */
+            transition-property: transform, background-color, box-shadow;
+            transition-duration: 0.15s;
+        }
+        
+        /* Stijl voor de Plunderaar (Pillager) tegel */
+        .pillager-gem {
+            background-color: rgba(100, 80, 80, 0.2);
+            border: 1px solid rgba(150, 0, 0, 0.3);
+            /* Maak het iets kleiner om het te onderscheiden */
+            transform: scale(0.9);
+            cursor: not-allowed;
+        }
+
+        /* Animatie voor het selecteren van een tegel */
+        .selected {
+            transform: scale(1.1);
+            box-shadow: 0 0 15px rgba(50, 200, 50, 0.8);
+            background-color: rgba(50, 200, 50, 0.2);
+        }
+
+        /* Animatie voor een ongeldige zet (schudden) */
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            25% { transform: translateX(-5px); }
+            50% { transform: translateX(5px); }
+            75% { transform: translateX(-5px); }
+        }
+        .shake {
+            animation: shake 0.3s ease-in-out;
+        }
+        
+        /* Animatie voor een Plunderaar-invasie */
+        @keyframes invade {
+            0% { transform: scale(0.5); background-color: red; }
+            100% { transform: scale(0.9); background-color: rgba(100, 80, 80, 0.2); }
+        }
+        .invade {
+            animation: invade 0.4s ease-out;
+        }
+
+        /* Animatie voor het 'verdwijnen' (verdedigen) */
+        @keyframes pop {
+            0% { transform: scale(1); opacity: 1; }
+            100% { transform: scale(0); opacity: 0; }
+        }
+        .pop {
+            animation: pop 0.3s ease-out forwards;
+        }
+
+        /* Animatie voor nieuwe tegels die vallen */
+        @keyframes fall {
+            0% { transform: translateY(-100px); opacity: 0; }
+            100% { transform: translateY(0); opacity: 1; }
+        }
+        .fall {
+            animation: fall 0.4s ease-out forwards;
+        }
+
+    </style>
+</head>
+<!-- Thema aangepast naar Minecraft Vlaktes/Dorp -->
+<body class="bg-gradient-to-br from-emerald-100 to-amber-200 min-h-screen flex items-center justify-center p-4">
+
+    <div class="w-full max-w-md mx-auto bg-white/70 backdrop-blur-md rounded-2xl shadow-xl p-6">
+        
+        <!-- Titel -->
+        <h1 class="text-3xl font-bold text-center text-emerald-800 mb-4">Dorp Verdediging</h1>
+
+        <!-- Score en Bediening -->
+        <div class="flex justify-between items-center mb-4 bg-emerald-100 p-4 rounded-lg shadow-inner">
+            <div class="text-lg font-semibold text-emerald-900">
+                Score: <span id="score" class="font-bold text-2xl">0</span>
+            </div>
+            <button id="reset-button" class="px-4 py-2 bg-emerald-600 text-white font-semibold rounded-lg shadow-md hover:bg-emerald-700 active:scale-95 transition-all duration-150">
+                Opnieuw Verdedigen
+            </button>
+        </div>
+
+        <!-- Het Spelbord -->
+        <div id="game-board" class="grid grid-cols-8 gap-1 bg-emerald-200 p-2 rounded-lg shadow-inner">
+            <!-- Tegels worden hier dynamisch ingevoegd -->
+        </div>
+
+        <!-- Berichtenbox -->
+        <div id="message-box" class="h-12 text-center text-red-600 font-bold text-lg pt-3"></div>
+
+    </div>
+
+    <script type="module">
+        // --- Spel Variabelen ---
+        const BOARD_SIZE = 8;
+        // Thema: Dorpelingen-items
+        const GEM_TYPES = ['🌾', '💎', '📖', '🛡️', '⚙️']; // Tarwe, Smaragd, Boek, Schild, IJzer
+        // Thema: Plunderaar-item
+        const PILLAGER_GEM = '💀'; 
+        
+        let board = []; // 2D array [row][col] voor de logica
+        let domBoard = []; // 2D array voor de DOM elementen
+        let score = 0;
+        let selectedGem = null;
+        let isProcessing = false; // Voorkomt dubbele klikken tijdens animaties
+
+        // --- DOM Elementen ---
+        const gameBoardElement = document.getElementById('game-board');
+        const scoreElement = document.getElementById('score');
+        const messageBoxElement = document.getElementById('message-box');
+        const resetButton = document.getElementById('reset-button');
+
+        // --- Kernfuncties ---
+
+        /**
+         * Initialiseert het spel
+         */
+        function initGame() {
+            board = [];
+            domBoard = [];
+            score = 0;
+            isProcessing = false;
+            selectedGem = null;
+            updateScore();
+            gameBoardElement.innerHTML = '';
+            showMessage("");
+
+            // Genereer het logische bord en het DOM-bord
+            for (let r = 0; r < BOARD_SIZE; r++) {
+                board[r] = [];
+                domBoard[r] = [];
+                for (let c = 0; c < BOARD_SIZE; c++) {
+                    const gemElement = createGemElement(r, c, null);
+                    gameBoardElement.appendChild(gemElement);
+                    domBoard[r][c] = gemElement;
+                    board[r][c] = null;
+                }
+            }
+
+            // Vul het bord (zonder Plunderaars bij de start)
+            fillBoardAndCheckMatches();
+            console.log("Dorp opgebouwd. Klaar voor verdediging.");
+        }
+
+        /**
+         * Maakt een nieuw DOM-element voor een tegel
+         */
+        function createGemElement(r, c, type) {
+            const gem = document.createElement('div');
+            gem.dataset.r = r;
+            gem.dataset.c = c;
+            gem.classList.add('gem', 'flex', 'items-center', 'justify-center', 'text-3xl', 'md:text-4xl', 'rounded-lg', 'cursor-pointer', 'bg-black/5');
+            updateGemType(gem, type); // Gebruik helper-functie voor type
+            gem.onclick = handleGemClick;
+            return gem;
+        }
+        
+        /**
+         * Update het uiterlijk van een tegel
+         */
+        function updateGemType(gemElement, type) {
+            gemElement.textContent = type;
+            if (type === PILLAGER_GEM) {
+                gemElement.classList.add('pillager-gem');
+            } else {
+                gemElement.classList.remove('pillager-gem');
+            }
+        }
+
+        /**
+         * Vult het bord en zorgt ervoor dat er geen matches zijn bij de start
+         */
+        function fillBoardAndCheckMatches() {
+            let needsCheck = true;
+            while(needsCheck) {
+                // Vul alle 'null' cellen met Dorpeling-items
+                for (let r = 0; r < BOARD_SIZE; r++) {
+                    for (let c = 0; c < BOARD_SIZE; c++) {
+                        if (board[r][c] === null) {
+                            board[r][c] = getRandomVillagerGem();
+                            updateGemType(domBoard[r][c], board[r][c]);
+                            domBoard[r][c].classList.add('fall');
+                        }
+                    }
+                }
+                
+                let matches = findAllMatches(false); // Vind matches, maar Plunderaars nog niet meenemen
+                if (matches.length === 0) {
+                    needsCheck = false; // Geen matches, we zijn klaar
+                } else {
+                    // Wel matches, verwijder ze en probeer opnieuw
+                    matches.forEach(gem => {
+                        board[gem.dataset.r][gem.dataset.c] = null; // Logisch verwijderen
+                    });
+                }
+            }
+        }
+
+        /**
+         * Krijgt een willekeurig Dorpeling-item
+         */
+        function getRandomVillagerGem() {
+            return GEM_TYPES[Math.floor(Math.random() * GEM_TYPES.length)];
+        }
+
+        /**
+         * Behandelt de klik op een tegel
+         */
+        function handleGemClick(event) {
+            if (isProcessing) return; // Wacht tot animaties klaar zijn
+
+            const clickedGemElement = event.currentTarget;
+            
+            // Je kunt niet op een Plunderaar klikken om een zet te starten
+            if (clickedGemElement.textContent === PILLAGER_GEM) {
+                showMessage("Kan Plunderaar niet bewegen!");
+                if (selectedGem) {
+                    selectedGem.element.classList.remove('selected');
+                    selectedGem = null;
+                }
+                clickedGemElement.classList.add('shake');
+                setTimeout(() => clickedGemElement.classList.remove('shake'), 300);
+                return;
+            }
+
+            const r = parseInt(clickedGemElement.dataset.r);
+            const c = parseInt(clickedGemElement.dataset.c);
+
+            if (!selectedGem) {
+                // Eerste selectie
+                selectedGem = { r, c, element: clickedGemElement };
+                clickedGemElement.classList.add('selected');
+            } else {
+                // Tweede selectie
+                const r1 = selectedGem.r;
+                const c1 = selectedGem.c;
+                const r2 = r;
+                const c2 = c;
+
+                // Deselecteer de eerste
+                selectedGem.element.classList.remove('selected');
+
+                if (isAdjacent(r1, c1, r2, c2)) {
+                    // Het is een geldige buur, probeer te wisselen
+                    trySwap(r1, c1, r2, c2);
+                } else {
+                    // Geen buur, selecteer deze tegel als de nieuwe 'eerste'
+                    selectedGem = { r, c, element: clickedGemElement };
+                    clickedGemElement.classList.add('selected');
+                }
+            }
+        }
+
+        /**
+         * Controleert of twee tegels buren zijn (niet diagonaal)
+         */
+        function isAdjacent(r1, c1, r2, c2) {
+            const rowDiff = Math.abs(r1 - r2);
+            const colDiff = Math.abs(c1 - c2);
+            return (rowDiff === 1 && colDiff === 0) || (rowDiff === 0 && colDiff === 1);
+        }
+
+        /**
+         * Probeert een wissel en controleert op matches
+         */
+        async function trySwap(r1, c1, r2, c2) {
+            isProcessing = true;
+            
+            swapBoardGems(r1, c1, r2, c2);
+            swapDomGems(r1, c1, r2, c2); // Visuele wissel
+
+            await sleep(200); 
+
+            // Vind matches (en neem nu wel Plunderaars mee als buren)
+            const matches = findAllMatches(true);
+            
+            if (matches.length > 0) {
+                // Geldige zet! Verwerk de matches
+                await processMatches(matches);
+            } else {
+                // Ongeldige zet, wissel terug
+                swapBoardGems(r1, c1, r2, c2); // Wissel terug in logica
+                swapDomGems(r1, c1, r2, c2); // Wissel terug in DOM
+                
+                // Schud-animatie
+                domBoard[r1][c1].classList.add('shake');
+                domBoard[r2][c2].classList.add('shake');
+                await sleep(300);
+                domBoard[r1][c1].classList.remove('shake');
+                domBoard[r2][c2].classList.remove('shake');
+                
+                // !! THEMA STRAF !!
+                // Een ongeldige zet trekt een Plunderaar aan!
+                invadePillager();
+            }
+
+            selectedGem = null;
+            isProcessing = false;
+            
+            // Controleer na de zet of er nog zetten mogelijk zijn
+            if (!isMovePossible()) {
+                endGame();
+            }
+        }
+        
+        /**
+         * Een Plunderaar valt binnen op een willekeurige plek
+         */
+        function invadePillager() {
+            // Zoek alle cellen die nog geen Plunderaar zijn
+            const safeCells = [];
+            for (let r = 0; r < BOARD_SIZE; r++) {
+                for (let c = 0; c < BOARD_SIZE; c++) {
+                    if (board[r][c] !== PILLAGER_GEM) {
+                        safeCells.push({r, c});
+                    }
+                }
+            }
+
+            if (safeCells.length > 0) {
+                // Kies een willekeurige veilige cel
+                const randomCell = safeCells[Math.floor(Math.random() * safeCells.length)];
+                const { r, c } = randomCell;
+
+                // Verander in een Plunderaar
+                board[r][c] = PILLAGER_GEM;
+                updateGemType(domBoard[r][c], PILLAGER_GEM);
+                domBoard[r][c].classList.add('invade'); // Toon invasie-animatie
+                showMessage("Een Plunderaar valt binnen!");
+                
+                // Verwijder animatie na afloop
+                setTimeout(() => {
+                    if (domBoard[r][c]) domBoard[r][c].classList.remove('invade');
+                }, 400);
+            }
+        }
+
+        /**
+         * Wisselt twee tegels in het 'board' (logica)
+         */
+        function swapBoardGems(r1, c1, r2, c2) {
+            const temp = board[r1][c1];
+            board[r1][c1] = board[r2][c2];
+            board[r2][c2] = temp;
+        }
+
+        /**
+         * Wisselt de visuele staat van twee DOM-elementen
+         */
+        function swapDomGems(r1, c1, r2, c2) {
+            const type1 = board[r1][c1];
+            const type2 = board[r2][c2];
+            updateGemType(domBoard[r1][c1], type1);
+            updateGemType(domBoard[r2][c2], type2);
+        }
+
+        /**
+         * Zoekt naar alle matches van 3 of meer
+         * @param {boolean} includePillagerCheck - Moeten we Plunderaars meenemen?
+         */
+        function findAllMatches(includePillagerCheck) {
+            const matches = new Set(); 
+
+            // Horizontale matches
+            for (let r = 0; r < BOARD_SIZE; r++) {
+                for (let c = 0; c < BOARD_SIZE - 2; c++) {
+                    const type = board[r][c];
+                    if (type && type !== PILLAGER_GEM && type === board[r][c+1] && type === board[r][c+2]) {
+                        matches.add(domBoard[r][c]);
+                        matches.add(domBoard[r][c+1]);
+                        matches.add(domBoard[r][c+2]);
+                        // ... (code voor 4e/5e match)
+                    }
+                }
+            }
+
+            // Verticale matches
+            for (let c = 0; c < BOARD_SIZE; c++) {
+                for (let r = 0; r < BOARD_SIZE - 2; r++) {
+                    const type = board[r][c];
+                    if (type && type !== PILLAGER_GEM && type === board[r+1][c] && type === board[r+2][c]) {
+                        matches.add(domBoard[r][c]);
+                        matches.add(domBoard[r+1][c]);
+                        matches.add(domBoard[r+2][c]);
+                        // ... (code voor 4e/5e match)
+                    }
+                }
+            }
+            
+            let finalMatches = Array.from(matches);
+            
+            // !! THEMA REGEL !!
+            // Als we matches hebben, controleren we op Plunderaars ernaast
+            if (includePillagerCheck && finalMatches.length > 0) {
+                const pillagersToClear = new Set();
+                finalMatches.forEach(gem => {
+                    const r = parseInt(gem.dataset.r);
+                    const c = parseInt(gem.dataset.c);
+                    // Controleer buren
+                    const buren = [[r-1, c], [r+1, c], [r, c-1], [r, c+1]];
+                    buren.forEach(([nr, nc]) => {
+                        if (nr >= 0 && nr < BOARD_SIZE && nc >= 0 && nc < BOARD_SIZE && board[nr][nc] === PILLAGER_GEM) {
+                            pillagersToClear.add(domBoard[nr][nc]);
+                        }
+                    });
+                });
+                // Voeg de verslagen Plunderaars toe aan de lijst
+                finalMatches = finalMatches.concat(Array.from(pillagersToClear));
+            }
+
+            return finalMatches;
+        }
+
+        /**
+         * Verwerkt alle matches, inclusief cascades
+         */
+        async function processMatches(matches) {
+            let currentMatches = matches;
+
+            while (currentMatches.length > 0) {
+                // Score toevoegen (alleen voor niet-Plunderaars)
+                let matchedGems = currentMatches.filter(gem => gem.textContent !== PILLAGER_GEM).length;
+                let matchedPillagers = currentMatches.length - matchedGems;
+                addScore(matchedGems * 10 + matchedPillagers * 50); // Plunderaars verslaan geeft bonus!
+
+                // 1. Verwijder gematchte tegels (visueel en logisch)
+                currentMatches.forEach(gem => {
+                    gem.classList.add('pop');
+                    board[gem.dataset.r][gem.dataset.c] = null;
+                });
+                await sleep(300); // Wacht op 'pop' animatie
+
+                // 2. Laat tegels naar beneden vallen (logisch)
+                shiftGemsDown();
+
+                // 3. Update de DOM om de val te reflecteren
+                updateDomAfterShift();
+
+                // 4. Vul de lege plekken bovenaan (logisch)
+                fillEmptyCells();
+
+                // 5. Update de DOM met de nieuwe tegels (visueel)
+                updateDomAfterFill();
+                await sleep(400); // Wacht op 'fall' animatie
+
+                // 6. Zoek naar nieuwe matches (cascades)
+                currentMatches = findAllMatches(true);
+            }
+        }
+
+        /**
+         * Laat tegels in het logische bord naar beneden vallen
+         */
+        function shiftGemsDown() {
+            for (let c = 0; c < BOARD_SIZE; c++) {
+                let emptyRow = BOARD_SIZE - 1; 
+                for (let r = BOARD_SIZE - 1; r >= 0; r--) {
+                    if (board[r][c] !== null) {
+                        swapBoardGems(r, c, emptyRow, c);
+                        emptyRow--;
+                    }
+                }
+            }
+        }
+        
+        /**
+         * Update de DOM-elementen om de verschuiving te reflecteren
+         */
+        function updateDomAfterShift() {
+             for (let r = 0; r < BOARD_SIZE; r++) {
+                for (let c = 0; c < BOARD_SIZE; c++) {
+                    updateGemType(domBoard[r][c], board[r][c]);
+                    domBoard[r][c].classList.remove('pop', 'fall', 'invade'); // Reset animaties
+                }
+            }
+        }
+
+        /**
+         * Vult de 'null' cellen bovenaan het logische bord (met Dorpeling-items)
+         */
+        function fillEmptyCells() {
+            for (let r = 0; r < BOARD_SIZE; r++) {
+                for (let c = 0; c < BOARD_SIZE; c++) {
+                    if (board[r][c] === null) {
+                        board[r][c] = getRandomVillagerGem();
+                    }
+                }
+            }
+        }
+        
+        /**
+         * Update de DOM om de nieuw gevulde cellen te tonen (met animatie)
+         */
+        function updateDomAfterFill() {
+            for (let r = 0; r < BOARD_SIZE; r++) {
+                for (let c = 0; c < BOARD_SIZE; c++) {
+                    const type = board[r][c];
+                    const element = domBoard[r][c];
+                    if (element.textContent === 'null' || element.textContent === '') {
+                        updateGemType(element, type);
+                        element.classList.add('fall'); // Geef het de val-animatie
+                    }
+                }
+            }
+        }
+        
+        /**
+         * Controleert of er nog een geldige zet mogelijk is
+         */
+        function isMovePossible() {
+            for (let r = 0; r < BOARD_SIZE; r++) {
+                for (let c = 0; c < BOARD_SIZE; c++) {
+                    if (board[r][c] === PILLAGER_GEM) continue; // Kan niet starten met Plunderaar
+
+                    // Controleer wissel met rechter buur
+                    if (c < BOARD_SIZE - 1 && board[r][c+1] !== PILLAGER_GEM) {
+                        if (checkSimulatedSwap(r, c, r, c + 1)) return true;
+                    }
+                    // Controleer wissel met onderste buur
+                    if (r < BOARD_SIZE - 1 && board[r+1][c] !== PILLAGER_GEM) {
+                        if (checkSimulatedSwap(r, c, r + 1, c)) return true;
+                    }
+                }
+            }
+            return false; // Geen enkele zet gevonden
+        }
+
+        /**
+         * Simuleert een wissel om te zien of het een match oplevert
+         */
+        function checkSimulatedSwap(r1, c1, r2, c2) {
+            // Simuleer de wissel
+            const temp = board[r1][c1];
+            board[r1][c1] = board[r2][c2];
+            board[r2][c2] = temp;
+            
+            // Controleer op match (alleen rond de gewisselde tegels is genoeg)
+            let isMatch = false;
+            // Snelle check: 3 op een rij horizontaal of verticaal
+            for (let r = 0; r < BOARD_SIZE; r++) {
+                for (let c = 0; c < BOARD_SIZE - 2; c++) {
+                    if (board[r][c] && board[r][c] !== PILLAGER_GEM && board[r][c] === board[r][c+1] && board[r][c] === board[r][c+2]) isMatch = true;
+                }
+            }
+            for (let c = 0; c < BOARD_SIZE; c++) {
+                for (let r = 0; r < BOARD_SIZE - 2; r++) {
+                    if (board[r][c] && board[r][c] !== PILLAGER_GEM && board[r][c] === board[r+1][c] && board[r][c] === board[r+2][c]) isMatch = true;
+                }
+            }
+
+            // Wissel terug!
+            board[r][c2] = board[r1][c1];
+            board[r1][c1] = temp;
+            
+            return isMatch;
+        }
+        
+        /**
+         * Beëindig het spel
+         */
+        function endGame() {
+            isProcessing = true; // Stop alle verdere input
+            showMessage("Dorp onder de voet gelopen!");
+        }
+
+        /**
+         * Voegt score toe en update de UI
+         */
+        function addScore(points) {
+            score += points;
+            updateScore();
+        }
+
+        /**
+         * Update de score in de HTML
+         */
+        function updateScore() {
+            scoreElement.textContent = score;
+        }
+
+        /**
+         * Toont een bericht aan de speler
+         */
+        function showMessage(msg) {
+            messageBoxElement.textContent = msg;
+            if(msg) {
+                setTimeout(() => {
+                    messageBoxElement.textContent = '';
+                }, 1500); // Verwijder bericht na 1,5 seconde
+            }
+        }
+
+        /**
+         * Hulpfunctie voor wachttijd (voor animaties)
+         */
+        function sleep(ms) {
+            return new Promise(resolve => setTimeout(resolve, ms));
+        }
+
+        // --- Event Listeners ---
+        resetButton.onclick = initGame;
+
+        // --- Start het spel ---
+        initGame();
+
+    </script>
+</body>
+</html>
